@@ -212,8 +212,8 @@ $("fi").addEventListener("change", event => {
 });
 
 async function paid(){
-  if(!me) return alert("Internetni tekshiring va qayta urinib ko'ring.");
   if(!selected||!proofData) return alert("Avval to'lov chekini yuklang.");
+  if(!me){ try{ me=(await signInAnonymously(auth)).user; }catch(e){ return fail(e); } }
   const data={uid:me.uid,channel:selected[1],amount:selected[2],proof:proofData,status:"wait",createdAt:serverTimestamp()};
   proofData="";
   try{ await addDoc(collection(db,"orders"),data); cl("m1"); alert("Chek yuborildi. Admin tekshiradi."); }
