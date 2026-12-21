@@ -93,13 +93,24 @@ footer{text-align:center;margin-top:24px;color:#666d78;font-size:11px}footer a{c
 </div></div>
 
 <div class="modal" id="m2"><div class="box"><h3 style="margin-bottom:12px">Admin panel</h3><div id="ab"></div>
-<div class="row"><button class="g" onclick="cl('m2')">Yopish</button></div></div></div>
+<div class="row"><button class="g" onclick="cl('m2')">Yopish</button><button class="no" onclick="logout()">Chiqish</button></div></div></div>
 
-<script>
-"use strict";
+<div class="modal" id="m3"><div class="box"><h3 style="margin-bottom:10px">Chat</h3>
+<a id="join" target="_blank" style="display:block;color:#ffe08a;margin-bottom:10px">📢 Kanalga qo'shilish so'rovini yuboring</a>
+<div id="msgs" style="max-height:45vh;overflow:auto"></div>
+<input id="txt" placeholder="Xabar yozing..." style="width:100%;padding:13px;border-radius:12px;border:1px solid #30343d;background:#1b1d23;color:#fff;margin:8px 0">
+<button onclick="send()">Yuborish</button><div class="row"><button class="g" onclick="cl('m3')">Yopish</button></div></div></div>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import {getAuth,onAuthStateChanged,signInAnonymously,signInWithEmailAndPassword,signOut} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import {getFirestore,collection,doc,addDoc,updateDoc,onSnapshot,query,where,orderBy,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+const app=initializeApp({apiKey:"AIzaSyBz5NxfrzUqgWXzAwGRGSVUddHgsMHd0UI",authDomain:"sevara-pay.firebaseapp.com",projectId:"sevara-pay",storageBucket:"sevara-pay.firebasestorage.app",messagingSenderId:"95047718857",appId:"1:95047718857:web:459efd2acee13aa018fa18"});
+const auth=getAuth(app), db=getFirestore(app);
+const LINK="https://t.me/+h0dpI6s4aog1N2Mx";
+
+
 
 const CARD = "5614 6835 8396 2295";
-const ADMIN_PASS = "20120227m";
 const icon = (name, size=22) => {
   const paths = {
     star:'<path d="m12 3 2.7 5.5 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9L12 3Z"/>',
@@ -129,29 +140,10 @@ const escapeHTML = s => String(s ?? "").replace(/[&<>"']/g, c =>
   ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])
 );
 
-let selected = null;
-let proofData = "";
-let orders = loadOrders();
 
-function loadOrders() {
-  try { return JSON.parse(localStorage.getItem("sevara_pay_orders") || "[]"); }
-  catch (_) { return []; }
-}
-function saveOrders() {
-  try { localStorage.setItem("sevara_pay_orders", JSON.stringify(orders)); }
-  catch (_) { alert("Brauzer xotirasi to‘ldi. Kichikroq chek rasmi tanlang."); }
-}
-function renderProducts() {
-  $("list").innerHTML = C.map((item, i) => `
-    <div class="ch">
-      <div class="top">
-        <div class="i">${icon(({k:"star",u:"globe",h:"video",m:"grid",b:"play"})[item[0]],26)}</div>
-        <div><div class="n">${escapeHTML(item[1])}</div>
-        <div class="p">${money(item[2])}</div></div>
-      </div>
-      <button type="button" onclick="op(${i})">🛒 Online xarid qilish</button>
-    </div>`).join("");
-}
+let selected=null, proofData="", me=null, isAdmin=false, offList=null, offChat=null, chatId=null;
+const fail=e=>alert("Xato: "+(e.code||e.message));
+const ST={wait:["wait","Tekshirilmoqda"],ok:["yes","Tasdiqlandi"],no:["rej","Rad etildi"]};
 function openModal(id) { $(id).classList.add("on"); }
 function cl(id) { $(id).classList.remove("on"); }
 function op(index) {
@@ -218,87 +210,59 @@ $("fi").addEventListener("change", event => {
   reader.onerror = () => alert("Faylni o‘qib bo‘lmadi.");
   reader.readAsDataURL(file);
 });
-function paid() {
-  if (!selected) return alert("Avval kanalni tanlang.");
-  if (!proofData) return alert("Avval to‘lov chekini yuklang.");
-  const order = {
-    id: "SP-" + Date.now().toString(36).toUpperCase(),
-    channel: selected[1],
-    amount: selected[2],
-    proof: proofData,
-    status: "wait",
-    createdAt: new Date().toLocaleString("uz-UZ")
-  };
-  orders.unshift(order);
-  saveOrders();
-  renderMine();
-  $("fm").style.display = "none";
-  $("wt").style.display = "block";
-  $("wt").innerHTML = `<div class="payment-checking">
-      <div class="payment-spinner" aria-label="Tekshirilmoqda"></div>
-      <h3>To‘lov tekshirilmoqda...</h3>
-      <p style="color:#a8a398;margin:8px 0 16px">Iltimos, kuting.</p>
-    </div>`;
-  window.setTimeout(() => {
-    if (!$("wt") || !$("m1").classList.contains("on")) return;
-    $("wt").innerHTML = `<div class="payment-pending-icon" aria-hidden="true">!</div>
-      <h3>To‘lov hali yetib kelmadi</h3>
-      <p style="color:#a8a398;margin:8px 0 16px">
-        Chekingiz yuborildi. Admin to‘lovni tekshiradi va buyurtma holatini yangilaydi.
-      </p><button type="button" onclick="cl('m1')">Tushunarli</button>`;
-  }, 2000);
+
+async function paid(){
+  if(!me) return alert("Internetni tekshiring va qayta urinib ko'ring.");
+  if(!selected||!proofData) return alert("Avval to'lov chekini yuklang.");
+  const data={uid:me.uid,channel:selected[1],amount:selected[2],proof:proofData,status:"wait",createdAt:serverTimestamp()};
+  proofData="";
+  try{ await addDoc(collection(db,"orders"),data); cl("m1"); alert("Chek yuborildi. Admin tekshiradi."); }
+  catch(e){ proofData=data.proof; fail(e); }
 }
-function renderMine() {
-  $("mine").innerHTML = orders.length ? orders.map(order => `
-    <div class="o"><b>${escapeHTML(order.channel)}</b> · ${money(order.amount)}<br>
-    <span class="st ${escapeHTML(order.status)}">${statusText(order.status)}</span>
-    <small>${escapeHTML(order.createdAt || "")}</small><br>
-    <small>Buyurtma: ${escapeHTML(order.id)}</small></div>`).join("")
-    : '<div class="o">Hozircha buyurtma yo‘q</div>';
+function card(id,o){
+  const t=ST[o.status];
+  let h=`<div class="o"><b>${escapeHTML(o.channel)}</b> · ${money(o.amount)}<br><span class="st ${t[0]}">${t[1]}</span>`;
+  if(isAdmin) h+=`<br><img src="${escapeHTML(o.proof)}">`;
+  if(isAdmin&&o.status==="wait") h+=`<div class="row"><button class="ok" onclick="decide('${id}','ok')">Tasdiqlash</button><button class="no" onclick="decide('${id}','no')">Rad etish</button></div>`;
+  if(o.status==="ok") h+=`<div class="row"><button onclick="chat('${id}')">💬 Chat</button></div>`;
+  return h+"</div>";
 }
-function statusText(status) {
-  return ({wait:"Tekshirilmoqda", yes:"Tasdiqlandi", rej:"Rad etildi"})[status] || "Noma'lum";
+function watch(){
+  if(offList) offList();
+  const col=collection(db,"orders");
+  offList=onSnapshot(isAdmin?col:query(col,where("uid","==",me.uid)),snap=>{
+    const list=snap.docs.map(d=>[d.id,d.data()]).sort((a,b)=>(b[1].createdAt?.seconds||0)-(a[1].createdAt?.seconds||0));
+    const html=list.map(x=>card(...x)).join("")||'<div class="o">Hozircha buyurtma yo\'q</div>';
+    $(isAdmin?"ab":"mine").innerHTML=html;
+  },fail);
 }
-function adm() {
-  const password = prompt("Admin kodini kiriting:");
-  if (password !== ADMIN_PASS) {
-    if (password !== null) alert("Admin kodi noto‘g‘ri.");
-    return;
-  }
-  renderAdmin();
-  openModal("m2");
+function decide(id,status){ updateDoc(doc(db,"orders",id),{status}).catch(fail); }
+async function adm(){
+  if(isAdmin) return openModal("m2");
+  const email=prompt("Admin email:"); if(!email) return;
+  const pass=prompt("Parol:"); if(!pass) return;
+  try{ await signInWithEmailAndPassword(auth,email,pass); openModal("m2"); }catch(e){ fail(e); }
 }
-function renderAdmin() {
-  $("ab").innerHTML = orders.length ? orders.map(order => `
-    <div class="o"><b>${escapeHTML(order.channel)}</b> · ${money(order.amount)}<br>
-    <span class="st ${escapeHTML(order.status)}">${statusText(order.status)}</span>
-    <br><small>${escapeHTML(order.createdAt || "")} · ${escapeHTML(order.id)}</small>
-    ${order.proof ? `<br><img src="${order.proof}" alt="To‘lov cheki">` : ""}
-    ${order.status === "wait" ? `<div class="row">
-      <button class="ok" type="button" onclick="dc('${escapeHTML(order.id)}','yes')">✓ Tasdiqlash</button>
-      <button class="no" type="button" onclick="dc('${escapeHTML(order.id)}','rej')">× Rad etish</button>
-    </div>` : ""}</div>`).join("")
-    : '<div class="o">Buyurtma yo‘q</div>';
+function logout(){ cl("m2"); signOut(auth); }
+function chat(id){
+  chatId=id; if(offChat) offChat();
+  $("join").style.display=isAdmin?"none":"block";
+  $("msgs").innerHTML=""; openModal("m3");
+  offChat=onSnapshot(query(collection(db,"orders",id,"msgs"),orderBy("at")),snap=>{
+    $("msgs").innerHTML=snap.docs.map(d=>{const m=d.data();return `<div class="o"><b>${m.uid===me.uid?"Siz":isAdmin?"Xaridor":"Admin"}:</b> ${escapeHTML(m.text)}</div>`}).join("");
+    $("msgs").scrollTop=1e6;
+  },fail);
 }
-function dc(id, status) {
-  const order = orders.find(item => item.id === id);
-  if (!order) return;
-  order.status = status;
-  saveOrders();
-  renderMine();
-  renderAdmin();
+async function send(){
+  const text=$("txt").value.trim().slice(0,500); if(!text) return;
+  $("txt").value="";
+  try{ await addDoc(collection(db,"orders",chatId,"msgs"),{uid:me.uid,text,at:serverTimestamp()}); }catch(e){ fail(e); }
 }
-document.querySelectorAll(".modal").forEach(modal => {
-  modal.addEventListener("click", event => {
-    if (event.target === modal) modal.classList.remove("on");
-  });
-});
+$("join").href=LINK;
+Object.assign(window,{op,cl,cp,paid,adm,decide,chat,send,logout});
 renderProducts();
-renderMine();
-window.op = op;
-window.cl = cl;
-window.cp = cp;
-window.paid = paid;
-window.adm = adm;
-window.dc = dc;
+onAuthStateChanged(auth,u=>{
+  if(!u){ if(offList) offList(); if(offChat) offChat(); $("ab").innerHTML=""; signInAnonymously(auth).catch(fail); return; }
+  me=u; isAdmin=!u.isAnonymous; watch();
+});
 </script></body></html>
